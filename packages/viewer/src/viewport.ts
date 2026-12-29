@@ -415,6 +415,7 @@ export class ViewerViewport {
       const pageIndex = pageAtOffset(oldMetrics, this.#root.scrollTop);
       const oldTop = oldMetrics.offsets[pageIndex] ?? 0;
       const newTop = newMetrics.offsets[pageIndex] ?? 0;
+      this.#sizeSpacer(newMetrics);
       this.#root.scrollTop =
         newTop + ((this.#root.scrollTop - oldTop) * zoom) / this.#appliedZoom;
     }
@@ -432,6 +433,7 @@ export class ViewerViewport {
   goToPage(pageIndex: number): void {
     if (this.#layout === "continuous") {
       const metrics = pageMetrics(this.#info, this.#host.state.zoom);
+      this.#sizeSpacer(metrics);
       this.#root.scrollTop = metrics.offsets[Math.max(0, pageIndex)] ?? 0;
     }
     this.schedule();
@@ -457,6 +459,7 @@ export class ViewerViewport {
     if (top === undefined) return;
     const zoom = this.#host.state.zoom;
     const metrics = pageMetrics(this.#info, zoom);
+    this.#sizeSpacer(metrics);
     this.#root.scrollTop = revealScrollTop({
       pageTop: metrics.offsets[match.pageIndex] ?? 0,
       matchTop: SLOT_INSET + top * zoom,
@@ -536,6 +539,16 @@ export class ViewerViewport {
     this.#root.remove();
   }
 
+  /**
+   * Give the continuous spacer the document's height now. The browser clamps
+   * `scrollTop` to the content it can see, so a scroll written before the
+   * next frame's render (a page jump right after `ready`, a zoom) would land
+   * short, at the top for a freshly loaded document.
+   */
+  #sizeSpacer(metrics: PageMetrics): void {
+    this.#spacer.style.height = `${metrics.totalHeight}px`;
+  }
+
   #renderVisible(): void {
     const info = this.#info;
     const state = this.#host.state;
@@ -546,8 +559,8 @@ export class ViewerViewport {
     }
     const count = info.pageCount;
     const metrics = pageMetrics(info, state.zoom);
-    this.#spacer.style.height =
-      this.#layout === "single" ? "100%" : `${metrics.totalHeight}px`;
+    if (this.#layout === "single") this.#spacer.style.height = "100%";
+    else this.#sizeSpacer(metrics);
     this.#spacer.style.minWidth = `${metrics.maxWidth + 24}px`;
     const range =
       this.#layout === "single"

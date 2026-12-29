@@ -202,6 +202,69 @@ test("virtualizes a long document and exposes viewport interactions", async ({
   expect(viewportRemoved).toBe(true);
 });
 
+test("scrolls to a page asked for right after the document loads", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const result = await page.evaluate(async () => {
+    const { ViewerClient } = (await import("/main.js")) as any;
+    const adapter = {
+      id: "e2e-early-page-jump",
+      formats: ["pdf"],
+      open: async () => ({}),
+      getInfo: async () => ({ format: "pdf", unit: "page", pageCount: 8 }),
+      render: async (
+        _handle: unknown,
+        target: HTMLCanvasElement,
+        viewport: { zoom: number },
+      ) => {
+        target.width = Math.round(816 * viewport.zoom);
+        target.height = Math.round(1056 * viewport.zoom);
+      },
+      getTextMap: async () => [],
+      close: () => {},
+    };
+    const container = document.createElement("div");
+    Object.assign(container.style, { width: "800px", height: "600px" });
+    document.body.append(container);
+    const client = ViewerClient.create({ adapters: [adapter] });
+    const viewer = client.createViewer({ container, overscan: 1 });
+    try {
+      await viewer.load(new TextEncoder().encode("%PDF-1.7\n"), {
+        fileName: "early.pdf",
+      });
+      const root = container.querySelector<HTMLElement>(
+        '[data-zrimo="viewport"]',
+      );
+      if (!root) throw new Error("The fixture viewport was not created");
+      viewer.goToPage(1);
+      const scrollTopAtJump = root.scrollTop;
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const slot = root.querySelector<HTMLElement>('[data-page-index="1"]');
+      const slotTop = slot
+        ? slot.getBoundingClientRect().top - root.getBoundingClientRect().top
+        : Number.NaN;
+      return {
+        scrollTopAtJump,
+        scrollTop: root.scrollTop,
+        pageIndex: viewer.state.pageIndex,
+        slotTop,
+      };
+    } finally {
+      await viewer.destroy();
+      await client.destroy();
+      container.remove();
+    }
+  });
+
+  expect(result.pageIndex).toBe(1);
+  expect(result.scrollTopAtJump).toBeGreaterThan(0);
+  expect(result.scrollTop).toBe(result.scrollTopAtJump);
+  expect(Math.abs(result.slotTop)).toBeLessThan(40);
+});
+
 test("keeps heterogeneous PDF page geometry stable and centered", async ({
   page,
 }) => {
