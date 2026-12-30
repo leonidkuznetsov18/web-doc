@@ -55,6 +55,7 @@ await viewer.load(file, { fileName: file.name });
 | `useWorker`    | adapter default | Compatibility switch for integrations; built-in parsing backends select their safe worker path.               |
 | `translations` | none            | Partial locale dictionary override with English fallback.                                                     |
 | `search`       | none            | Defaults for every `search()` call, currently `{ fuzzy }`; see [Search and selection](#search-and-selection). |
+| `allowLink`    | none            | `(url) => boolean`; makes PDF links work, see [Links](#links).                                                |
 
 The host must give the container a resolvable height. The viewport fills its container and removes all DOM/listeners during `destroy()`.
 
@@ -159,6 +160,26 @@ the UI does not split emoji, combining sequences, or Indic clusters. DOCX
 selectable spans use the renderer's exact font, pitch, rotation, and vertical
 metadata. Search highlights live in a separate `pointer-events:none` overlay and
 cannot change native selection geometry.
+
+## Links
+
+The links of a PDF do nothing until the host passes `allowLink`. It is called
+with the address of every external link on a page when that page is drawn, and
+the link works only when it returns `true`:
+
+```ts
+const viewer = client.createViewer({
+  container,
+  allowLink: (url) => new URL(url).protocol === "https:",
+});
+```
+
+An allowed link opens in a new tab with `noopener noreferrer`. With the option
+set, a link to a place in the document goes to the top of its page. Addresses
+come from the document and are untrusted; the PDF adapter passes on only
+absolute `http:`, `https:`, `mailto:` and `tel:` ones, so `javascript:` and
+`data:` never reach the host. A drag that starts on a link selects text or pans
+as usual, and links can be focused and followed from the keyboard.
 
 ## Headless rendering
 

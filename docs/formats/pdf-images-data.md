@@ -34,9 +34,11 @@ rotation, natural page extent, and logical UTF-16 offsets. The PDF-specific DOM
 layer applies renderer widths through `scaleX`, while search highlight remains
 inert. Safe link annotations are associated with intersecting runs; external
 schemes use the common allowlist and internal destinations resolve to a page
-when possible. Password failures return `encrypted-document`; malformed input
-and render failures keep their typed contracts. Editing, form filling,
-signature validation, XFA, and PDF JavaScript execution are not enabled.
+when possible. The viewport makes links clickable only with
+[`allowLink`](../api/reference.md#links). Password failures return
+`encrypted-document`; malformed input and render failures keep their typed
+contracts. Editing, form filling, signature validation, XFA, and PDF JavaScript
+execution are not enabled.
 
 Worker, packed Adobe CMaps, standard font programs, OpenJPEG/JBIG2/QCMS WASM and
 ICC assets ship below `workers/` and `assets/pdfjs/`. URLs are resolved from

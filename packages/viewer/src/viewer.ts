@@ -9,6 +9,7 @@ import type {
   FitMode,
   HeadlessRenderOptions,
   OpenDocumentOptions,
+  PageLink,
   ResourceLimits,
   SearchMatch,
   SearchOptions,
@@ -142,13 +143,13 @@ export class DocumentViewer implements ViewerApi {
       panX: 0,
       panY: 0,
     });
+    const translations = resolveTranslations(
+      options.locale,
+      options.translations,
+    );
     let viewportContainer = options.container;
     if (options.container && options.ui) {
-      this.#ui = new BasicViewerUi(
-        options.container,
-        this,
-        resolveTranslations(options.locale, options.translations),
-      );
+      this.#ui = new BasicViewerUi(options.container, this, translations);
       this.#ui.root.lang = options.locale ?? "en";
       viewportContainer = this.#ui.viewportContainer;
     }
@@ -166,6 +167,9 @@ export class DocumentViewer implements ViewerApi {
             this.renderSheetViewport(sheetIndex, target, range, renderOptions),
           getTextRuns: (pageIndex, signal) =>
             this.#getTextRuns(pageIndex, signal),
+          getLinks: (pageIndex) => this.#getLinks(pageIndex),
+          pageLabel: (pageIndex) => `${translations.page} ${pageIndex + 1}`,
+          onPageLink: (pageIndex) => this.goToPage(pageIndex),
           getSearchMatches: (pageIndex) => this.#matchesForPage(pageIndex),
           getActiveSearchMatch: () => this.#activeSearchMatch(),
           onVisiblePage: (pageIndex) => this.#goToPage(pageIndex, false),
@@ -1329,6 +1333,35 @@ export class DocumentViewer implements ViewerApi {
     if (this.#selection) {
       this.#selection = null;
       this.#emit("selectionchange", null);
+    }
+  }
+
+  /** The links the host lets open; none until it passes `allowLink`. */
+  async #getLinks(pageIndex: number): Promise<readonly PageLink[]> {
+    const { allowLink } = this.#options;
+    const adapter = this.#adapter;
+    if (!allowLink || !adapter?.getLinks) return [];
+    const operation = this.#startOperation();
+    try {
+      const links = await adapter.getLinks(
+        this.#handle,
+        pageIndex,
+        operation.signal,
+      );
+      return links.filter(({ target }) =>
+        target.kind === "external"
+          ? allowLink(target.url)
+          : target.pageIndex !== undefined,
+      );
+    } catch (error) {
+      // The page stays readable without its links.
+      if (!operation.signal.aborted)
+        this.#runtime.logger?.warn?.("Page links are unavailable", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      return [];
+    } finally {
+      this.#finishOperation(operation);
     }
   }
 

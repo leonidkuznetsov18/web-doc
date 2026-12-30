@@ -232,6 +232,14 @@ export interface ViewerOptions {
   readonly overscan?: number;
   readonly translations?: Partial<ViewerTranslations>;
   readonly search?: SearchDefaults;
+  /**
+   * Makes the links of a PDF work: an external one opens in a new tab when
+   * this returns true for its address, an internal one goes to its page.
+   * Without it every link stays inert. The PDF adapter asks only about
+   * absolute `http:`, `https:`, `mailto:` and `tel:` addresses. They come
+   * from an untrusted document, so narrow them further here.
+   */
+  readonly allowLink?: (url: string) => boolean;
 }
 
 export interface ViewerClientOptions {
@@ -325,6 +333,11 @@ export type HyperlinkTarget =
       readonly ref: string;
       readonly pageIndex?: number;
     };
+
+/** A link of a page and the box it covers, in page space. */
+export interface PageLink extends PageRect {
+  readonly target: HyperlinkTarget;
+}
 
 export interface TextSelection {
   readonly pageIndex: number;
@@ -594,6 +607,12 @@ export interface DocumentAdapter<THandle = unknown> {
     pageIndex: number,
     signal?: AbortSignal,
   ): Promise<readonly TextRun[]>;
+  /** The page's links with their own boxes: a text run can be a link in part. */
+  getLinks?(
+    handle: THandle,
+    pageIndex: number,
+    signal?: AbortSignal,
+  ): Promise<readonly PageLink[]>;
   close(handle: THandle): void | Promise<void>;
   destroy?(): void | Promise<void>;
   /** Editing support for some of this adapter's formats. */

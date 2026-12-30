@@ -3,6 +3,7 @@ import type {
   CellSelection,
   DocumentInfo,
   HeadlessRenderOptions,
+  PageLink,
   SearchMatch,
   TextRun,
   TextSelectionRange,
@@ -19,6 +20,8 @@ import type { DocxHighlightMatch, DocxTextRunInfo } from "@silurus/ooxml/docx";
 const BASE_WIDTH = 816;
 const BASE_HEIGHT = 1056;
 const PAGE_GAP = 24;
+/** A press that moves further than this pans or selects; it is not a click on a link. */
+const LINK_CLICK_SLOP = 4;
 /** Page slots sit this far inside the spacer (top and left). */
 const SLOT_INSET = 12;
 
@@ -39,6 +42,12 @@ export interface ViewportHost {
     pageIndex: number,
     signal?: AbortSignal,
   ): Promise<readonly TextRun[]>;
+  /** The links to draw on a page; never rejects. */
+  getLinks(pageIndex: number): Promise<readonly PageLink[]>;
+  /** What the reader calls a page, for a link that goes there. */
+  pageLabel(pageIndex: number): string;
+  /** A link inside the document was followed. */
+  onPageLink(pageIndex: number): void;
   getSearchMatches(pageIndex: number): readonly SearchMatch[];
   getActiveSearchMatch(): SearchMatch | undefined;
   onVisiblePage(pageIndex: number): void;
@@ -159,6 +168,9 @@ interface PageSlot {
   readonly canvas: HTMLCanvasElement;
   readonly highlightLayer: HTMLDivElement;
   readonly textLayer: HTMLDivElement;
+  readonly linkLayer: HTMLDivElement;
+  /** The document the drawn links were read from; every edit brings a new one. */
+  linkInfo?: DocumentInfo;
   controller?: AbortController;
   generation: number;
   renderKey?: string;
@@ -193,6 +205,7 @@ export class ViewerViewport {
     this.#handlePointerMove(event);
   readonly #onPointerUp = (event: PointerEvent): void =>
     this.#handlePointerUp(event);
+  readonly #onClick = (event: MouseEvent): void => this.#handleClick(event);
   readonly #onKeyDown = (event: KeyboardEvent): void =>
     this.#handleKeyDown(event);
   readonly #onCopy = (event: ClipboardEvent): void => this.#handleCopy(event);
@@ -213,6 +226,8 @@ export class ViewerViewport {
   #zoomSettleTimer: ReturnType<typeof setTimeout> | undefined;
   #zoomGestureActive = false;
   #lastPanPointer: PointerPosition | undefined;
+  #pressedAt: PointerPosition | undefined;
+  #hoveredLink: HTMLAnchorElement | undefined;
   #pinchStart: { readonly distance: number; readonly zoom: number } | undefined;
   #cellAnchor:
     | {
@@ -275,6 +290,7 @@ export class ViewerViewport {
     this.#root.addEventListener("pointermove", this.#onPointerMove);
     this.#root.addEventListener("pointerup", this.#onPointerUp);
     this.#root.addEventListener("pointercancel", this.#onPointerUp);
+    this.#root.addEventListener("click", this.#onClick);
     this.#root.addEventListener("keydown", this.#onKeyDown);
     document.addEventListener("copy", this.#onCopy);
     document.addEventListener("selectionchange", this.#onSelectionChange);
@@ -529,6 +545,7 @@ export class ViewerViewport {
     this.#root.removeEventListener("pointermove", this.#onPointerMove);
     this.#root.removeEventListener("pointerup", this.#onPointerUp);
     this.#root.removeEventListener("pointercancel", this.#onPointerUp);
+    this.#root.removeEventListener("click", this.#onClick);
     this.#root.removeEventListener("keydown", this.#onKeyDown);
     document.removeEventListener("copy", this.#onCopy);
     document.removeEventListener("selectionchange", this.#onSelectionChange);
@@ -582,6 +599,7 @@ export class ViewerViewport {
       slot.root.style.width = `${width}px`;
       slot.root.style.minHeight = `${height}px`;
       slot.root.style.transform = "none";
+      if (slot.linkInfo !== info) void this.#renderLinks(pageIndex, slot, info);
       const highlights = this.#host
         .getSearchMatches(pageIndex)
         .map((match) => `${match.start}:${match.end}`)
@@ -604,6 +622,7 @@ export class ViewerViewport {
       background: "white",
       boxShadow: "0 2px 8px rgb(16 24 40 / 18%)",
       overflow: "hidden",
+      cursor: "text",
     });
     root.dataset.pageIndex = String(pageIndex);
     const canvas = document.createElement("canvas");
@@ -615,25 +634,34 @@ export class ViewerViewport {
     });
     const textLayer = document.createElement("div");
     const highlightLayer = document.createElement("div");
+    const linkLayer = document.createElement("div");
     textLayer.dataset.zrimoLayer = "text";
     highlightLayer.dataset.zrimoLayer = "highlight";
-    for (const layer of [highlightLayer, textLayer])
+    linkLayer.dataset.zrimoLayer = "link";
+    for (const layer of [highlightLayer, textLayer, linkLayer])
       Object.assign(layer.style, {
         position: "absolute",
         inset: "0",
         overflow: "hidden",
       });
-    Object.assign(highlightLayer.style, {
-      pointerEvents: "none",
-      userSelect: "none",
-    });
-    Object.assign(textLayer.style, {
-      userSelect: "text",
-      cursor: "text",
-    });
-    root.append(canvas, highlightLayer, textLayer);
+    // The pointer passes through links too, so that a selection can start on
+    // one; `#linkAt` finds the link under it instead.
+    for (const layer of [highlightLayer, linkLayer])
+      Object.assign(layer.style, {
+        pointerEvents: "none",
+        userSelect: "none",
+      });
+    textLayer.style.userSelect = "text";
+    root.append(canvas, highlightLayer, textLayer, linkLayer);
     this.#spacer.append(root);
-    const slot = { root, canvas, highlightLayer, textLayer, generation: 0 };
+    const slot = {
+      root,
+      canvas,
+      highlightLayer,
+      textLayer,
+      linkLayer,
+      generation: 0,
+    };
     this.#slots.set(pageIndex, slot);
     return slot;
   }
@@ -731,6 +759,112 @@ export class ViewerViewport {
       canvas.width = 0;
       canvas.height = 0;
       if (slot.controller === controller) delete slot.controller;
+    }
+  }
+
+  async #renderLinks(
+    pageIndex: number,
+    slot: PageSlot,
+    info: DocumentInfo,
+  ): Promise<void> {
+    slot.linkInfo = info;
+    const links = await this.#host.getLinks(pageIndex);
+    if (slot.linkInfo !== info) return;
+    const size = naturalPageSize(info, pageIndex);
+    // Like the canvas, the layer takes its height from the page's width: the
+    // slot keeps its old height until a zoom is repainted.
+    Object.assign(slot.linkLayer.style, {
+      bottom: "auto",
+      aspectRatio: `${size.width} / ${size.height}`,
+    });
+    slot.linkLayer.replaceChildren(
+      ...links.map((link) => this.#createLink(link, size)),
+    );
+  }
+
+  #createLink(
+    { target, x, y, width, height }: PageLink,
+    page: { readonly width: number; readonly height: number },
+  ): HTMLAnchorElement {
+    const anchor = document.createElement("a");
+    if (target.kind === "external") {
+      anchor.href = target.url;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.setAttribute("aria-label", target.url);
+    } else {
+      const pageIndex = target.pageIndex ?? 0;
+      anchor.href = "#";
+      anchor.setAttribute("aria-label", this.#host.pageLabel(pageIndex));
+      anchor.addEventListener("click", (event) => {
+        event.preventDefault();
+        // The page that held a focused link may be unmounted by the jump.
+        this.#root.focus({ preventScroll: true });
+        this.#host.onPageLink(pageIndex);
+      });
+    }
+    // Shares of the page, so that the box follows zoom without a rebuild.
+    Object.assign(anchor.style, {
+      position: "absolute",
+      left: `${(x / page.width) * 100}%`,
+      top: `${(y / page.height) * 100}%`,
+      width: `${(width / page.width) * 100}%`,
+      height: `${(height / page.height) * 100}%`,
+    });
+    return anchor;
+  }
+
+  /**
+   * The link under a point of the window. A box reaches no further than its
+   * page, and of overlapping ones the last is on top, as PDF draws them.
+   */
+  #linkAt(clientX: number, clientY: number): HTMLAnchorElement | undefined {
+    const hit = this.clientToPage(clientX, clientY);
+    const slot = hit && this.#slots.get(hit.pageIndex);
+    return Array.from(slot?.linkLayer.querySelectorAll("a") ?? [])
+      .reverse()
+      .find((anchor) => {
+        const box = anchor.getBoundingClientRect();
+        return (
+          clientX >= box.left &&
+          clientX <= box.right &&
+          clientY >= box.top &&
+          clientY <= box.bottom
+        );
+      });
+  }
+
+  #handleClick(event: MouseEvent): void {
+    // Enter on a focused link clicks the anchor itself, which needs no help.
+    if (event.target instanceof HTMLAnchorElement) return;
+    const pressed = this.#pressedAt;
+    if (
+      !pressed ||
+      Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) >
+        LINK_CLICK_SLOP
+    )
+      return;
+    const { ctrlKey, metaKey, shiftKey, altKey } = event;
+    this.#linkAt(event.clientX, event.clientY)?.dispatchEvent(
+      new MouseEvent("click", {
+        cancelable: true,
+        ctrlKey,
+        metaKey,
+        shiftKey,
+        altKey,
+      }),
+    );
+  }
+
+  /** Shows the hand and the address over a link, which takes no hover of its own. */
+  #showLinkUnderPointer(event: PointerEvent): void {
+    const link = this.#linkAt(event.clientX, event.clientY);
+    if (link === this.#hoveredLink) return;
+    this.#hoveredLink = link;
+    for (const { root, linkLayer } of this.#slots.values()) {
+      const hovered = link?.parentElement === linkLayer;
+      root.style.cursor = hovered ? "pointer" : "text";
+      root.title = (hovered && link.getAttribute("aria-label")) || "";
     }
   }
 
@@ -865,6 +999,7 @@ export class ViewerViewport {
   }
 
   #handlePointerDown(event: PointerEvent): void {
+    this.#pressedAt = { x: event.clientX, y: event.clientY };
     const target = event.target as HTMLElement;
     const row = Number(target.dataset.row);
     const column = Number(target.dataset.column);
@@ -902,6 +1037,7 @@ export class ViewerViewport {
   }
 
   #handlePointerMove(event: PointerEvent): void {
+    if (event.buttons === 0) this.#showLinkUnderPointer(event);
     if (
       this.#cellPointerId === event.pointerId &&
       this.#cellAnchor &&

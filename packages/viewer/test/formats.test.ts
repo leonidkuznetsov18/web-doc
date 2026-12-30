@@ -236,6 +236,36 @@ describe("PDF adapter", () => {
     assert.equal(closes, 1);
   });
 
+  it("lists the links of a page, none when the backend reads none", async () => {
+    const link = {
+      x: 1,
+      y: 2,
+      width: 3,
+      height: 4,
+      target: { kind: "external", url: "https://example.com/" },
+    } as const;
+    const backend: PdfBackend = {
+      pageCount: 1,
+      renderPage: async () => {},
+      pageText: async () => [],
+      close: () => {},
+    };
+    const open = (candidate: PdfBackend) =>
+      new PdfDocumentAdapter({ open: async () => candidate }).open(
+        new TextEncoder().encode("%PDF-1.7"),
+        context("pdf"),
+      );
+    const adapter = new PdfDocumentAdapter();
+    const linked = await open({ ...backend, pageLinks: async () => [link] });
+    assert.deepEqual(await adapter.getLinks(linked, 0), [link]);
+    assert.deepEqual(await adapter.getLinks(await open(backend), 0), []);
+    await assert.rejects(adapter.getLinks(linked, 1), isCode("render-failed"));
+    await assert.rejects(
+      adapter.getLinks(linked, 0, AbortSignal.abort()),
+      isCode("aborted"),
+    );
+  });
+
   it("normalizes PDF.js password failures", async () => {
     let opened = false;
     const adapter = new PdfDocumentAdapter({
