@@ -68,8 +68,10 @@ viewport.
 
 ## Search and selection overlays
 
-Each page slot has a canvas, an inert highlight layer, and a selectable text
-layer. Highlights never change span backgrounds or pointer hit testing. The
+Each page slot has a canvas, an inert highlight layer, a selectable text layer,
+and a link layer. The pointer passes through the link layer so that a selection
+can start on a link; the viewport finds the link under a click by its box.
+Highlights never change span backgrounds or pointer hit testing. The
 generic overlay remains available for simple positioned maps, while DOCX uses
 `buildDocxTextLayer`/`buildDocxHighlightLayer` from the same pinned renderer that
 produced its run geometry. The natural coordinate layer is transformed as a

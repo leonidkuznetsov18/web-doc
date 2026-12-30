@@ -52,7 +52,7 @@ The complete public contract and headless examples are in [the API reference](./
 
 ## Adapter contract
 
-`DocumentAdapter` declares a stable `id` and formats and implements `open`, `getInfo`, `render`, optional `getTextMap`, `close`, and optional shared `destroy`. `AdapterOpenContext` carries the detected format, limits, signal, asset base, and progress/warning callbacks.
+`DocumentAdapter` declares a stable `id` and formats and implements `open`, `getInfo`, `render`, optional `getTextMap` and `getLinks`, `close`, and optional shared `destroy`. `AdapterOpenContext` carries the detected format, limits, signal, asset base, and progress/warning callbacks.
 
 `WorkerDocumentAdapter` is the default worker bridge for forthcoming format adapters. It transfers a copy of the input buffer to an ESM worker, retains the original on the main side, requests bitmap/text results through `WorkerRpcClient`, closes `ImageBitmap`s after 2D drawing, and terminates the worker on close or failure.
 

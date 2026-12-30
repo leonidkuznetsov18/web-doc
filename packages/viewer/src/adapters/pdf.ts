@@ -3,6 +3,7 @@ import type {
   DocumentAdapter,
   DocumentInfo,
   HyperlinkTarget,
+  PageLink,
   PageSize,
   RenderViewport,
   TextRun,
@@ -34,6 +35,10 @@ export interface PdfBackend {
     pageIndex: number,
     signal?: AbortSignal,
   ): Promise<readonly TextRun[]>;
+  pageLinks?(
+    pageIndex: number,
+    signal?: AbortSignal,
+  ): Promise<readonly PageLink[]>;
   close(): void | Promise<void>;
 }
 
@@ -234,6 +239,16 @@ export class PdfDocumentAdapter implements DocumentAdapter<PdfHandle> {
     assertPage(pageIndex, handle.backend.pageCount);
     if (signal?.aborted) throw abortError();
     return handle.backend.pageText(pageIndex, signal);
+  }
+
+  async getLinks(
+    handle: PdfHandle,
+    pageIndex: number,
+    signal?: AbortSignal,
+  ): Promise<readonly PageLink[]> {
+    assertPage(pageIndex, handle.backend.pageCount);
+    if (signal?.aborted) throw abortError();
+    return (await handle.backend.pageLinks?.(pageIndex, signal)) ?? [];
   }
 
   async close(handle: PdfHandle): Promise<void> {
@@ -463,6 +478,26 @@ class PdfJsBackend implements PdfBackend {
       runs.push(run);
     }
     return runs;
+  }
+
+  async pageLinks(
+    pageIndex: number,
+    signal?: AbortSignal,
+  ): Promise<readonly PageLink[]> {
+    this.#assertOpen();
+    const page = await raceAbort(this.#page(pageIndex), signal);
+    const boxes = await this.#links(
+      await raceAbort(page.getAnnotations({ intent: "display" }), signal),
+      page.getViewport({ scale: CSS_UNITS }),
+      signal,
+    );
+    return boxes.map(({ left, top, right, bottom, target }) => ({
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+      target,
+    }));
   }
 
   async close(): Promise<void> {

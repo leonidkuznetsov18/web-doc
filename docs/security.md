@@ -29,7 +29,7 @@ The baseline does not require `SharedArrayBuffer`, threads, COOP/COEP, SIMD, or 
 
 ## Active content
 
-Macros are display-only data and are never executed. Runtime code does not evaluate document JavaScript, embedded executables, OLE actions, launch actions, or scripts. Office adapters do not fetch external relationships. The SVG adapter removes scripts, styles, event attributes, foreign/embedded active content, and non-fragment resource references before decoding. External hyperlinks remain data until the host-approved navigation hook handles a sanitized scheme.
+Macros are display-only data and are never executed. Runtime code does not evaluate document JavaScript, embedded executables, OLE actions, launch actions, or scripts. Office adapters do not fetch external relationships. The SVG adapter removes scripts, styles, event attributes, foreign/embedded active content, and non-fragment resource references before decoding. External hyperlinks remain data. Only a PDF link with a sanitized scheme whose address the host's [`allowLink`](./api/reference.md#links) hook approves can be followed, in a new tab without an opener or a referrer.
 
 Encrypted Office/PDF is outside v1 and returns `encrypted-document`. The viewer must not silently try empty/default passwords or upload the document elsewhere.
 
